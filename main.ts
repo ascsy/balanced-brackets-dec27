@@ -22,7 +22,11 @@ kind[0x5d] = -2; // ]
 kind[0x7d] = -3; // }
 
 const verdicts = [];
-const stack = [];
+// Open brackets as a fixed typed-array stack: the brief caps a line at
+// 40,000 bracket characters, and the buffer grows if a line ever holds
+// more openers than that, so depth is never the failure mode.
+let stack = new Uint8Array(40000);
+let depth = 0;
 let balanced = true;
 let lineHasBytes = false;
 
@@ -31,8 +35,8 @@ for (let i = 0; i < data.length; i++) {
   if (byte === 0x0a) {
     // LF ends the line: it passes only if nothing failed and every
     // opener was closed.
-    verdicts.push(balanced && stack.length === 0 ? "true" : "false");
-    stack.length = 0;
+    verdicts.push(balanced && depth === 0 ? "true" : "false");
+    depth = 0;
     balanced = true;
     lineHasBytes = false;
     continue;
@@ -41,20 +45,25 @@ for (let i = 0; i < data.length; i++) {
   if (!balanced) continue; // verdict already false; skip to the LF
   const k = kind[byte];
   if (k > 0) {
-    stack.push(k);
+    if (depth === stack.length) {
+      const grown = new Uint8Array(stack.length * 2);
+      grown.set(stack);
+      stack = grown;
+    }
+    stack[depth++] = k;
   } else if (k < 0) {
-    if (stack.length === 0 || stack[stack.length - 1] !== -k) {
+    if (depth === 0 || stack[depth - 1] !== -k) {
       balanced = false;
-      stack.length = 0;
+      depth = 0;
     } else {
-      stack.pop();
+      depth--;
     }
   }
 }
 // The brief promises a trailing LF, so this only fires on a final
 // partial line; judge it the same way rather than dropping it.
 if (lineHasBytes) {
-  verdicts.push(balanced && stack.length === 0 ? "true" : "false");
+  verdicts.push(balanced && depth === 0 ? "true" : "false");
 }
 
 fs.mkdirSync("/output", { recursive: true });
